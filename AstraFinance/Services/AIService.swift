@@ -96,6 +96,41 @@ final class AIService {
         history: [AIMessage],
         userId: UUID
     ) async throws -> AIMessage {
+        // Check feature gate before processing
+        await MainActor.run {
+            FeatureGate.shared.resetMonthlyCounters()
+        }
+        
+        let canSend = await MainActor.run {
+            FeatureGate.shared.canSendAIMessage()
+        }
+        
+        guard canSend else {
+            // Return a paywall prompt message instead of throwing
+            let paywallMessage = AIMessage(
+                userId: userId,
+                role: .assistant,
+                content: """
+You've reached your monthly limit of 10 AI messages on the free plan. 
+
+Upgrade to Premium to get:
+• Unlimited AI insights
+• Unlimited budgets
+• Export reports
+• Premium themes
+• Cloud backup & sync
+
+Tap "Upgrade" to continue with unlimited access!
+"""
+            )
+            return try await persistMessage(paywallMessage)
+        }
+        
+        // Increment counter for free users
+        await MainActor.run {
+            FeatureGate.shared.incrementAICounter()
+        }
+
         let conversation = history + [
             AIMessage(
                 userId: userId,

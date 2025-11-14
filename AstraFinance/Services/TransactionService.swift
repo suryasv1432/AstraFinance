@@ -31,6 +31,19 @@ final class TransactionService {
     }
 
     func createTransaction(_ transaction: Transaction) async throws -> Transaction {
+        // Check feature gate before creating transaction
+        await MainActor.run {
+            FeatureGate.shared.resetMonthlyCounters()
+        }
+        
+        let canCreate = await MainActor.run {
+            FeatureGate.shared.canCreateTransaction()
+        }
+        
+        guard canCreate else {
+            throw FeatureGateError.transactionLimitReached
+        }
+        
         do {
             let created: Transaction = try await supabase.client.database
                 .from("transactions")
@@ -39,6 +52,11 @@ final class TransactionService {
                 .single()
                 .execute()
                 .value
+
+            // Increment counter for free users after successful creation
+            await MainActor.run {
+                FeatureGate.shared.incrementTransactionCounter()
+            }
 
             return created
         } catch {
